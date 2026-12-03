@@ -1,6 +1,4 @@
 # Design System: DayForge
-**Stitch Project ID:** `projects/12983810351007516320`
-**Design System Asset:** `assets/9113049471360688484` (*DayForge Dark System — Obsidian Smoked Glass*)
 
 ---
 

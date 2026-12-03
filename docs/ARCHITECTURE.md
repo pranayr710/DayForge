@@ -1,4 +1,7 @@
-# DayForge Architecture
+# DayForge app architecture
+
+This describes the PWA; its paths are relative to `app/`. The daemon and extension are
+described in the [root README](../README.md) and [protocol.md](protocol.md).
 
 ## 1. Architectural Style
 DayForge is a **local-first, offline-capable modular monolith** built with React 19, TypeScript (strict), Vite, Tailwind CSS, and IndexedDB (Dexie). It avoids premature backend coupling while keeping domain logic and persistence behind clean typed service interfaces so Phase 2 Supabase authentication, PostgreSQL, and sync can be attached without rewriting UI features.

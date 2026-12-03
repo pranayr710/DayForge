@@ -175,3 +175,6 @@ venv/
 *.db
 *.db-shm
 *.db-wal
+
+# Written by Chrome into an unpacked extension folder
+extension/_metadata/
