@@ -1,6 +1,12 @@
 // IFDMS Dashboard JS — Hackathon Edition
 
-const API = "http://127.0.0.1:5000/api";
+const API = "/api";
+
+// Every API call carries the token the page was served with (see dashboard/app.py).
+const TOKEN = document.querySelector('meta[name="dayforge-token"]')?.content || "";
+const _fetch = window.fetch.bind(window);
+window.fetch = (url, opts = {}) =>
+  _fetch(url, { ...opts, headers: { ...(opts.headers || {}), "X-DayForge-Token": TOKEN } });
 const LABEL_COLOR = {
   DEEP_FOCUS:"#2ecc71", STUDY:"#2ecc71",
   NEUTRAL:"#f1c40f", DRIFT:"#e67e22", DISTRACTION:"#e74c3c"
@@ -636,6 +642,28 @@ async function checkNewBadges() {
   } catch {}
 }
 
+// ── Privacy ──────────────────────────────────────────────────────────────────
+
+async function deleteAllData() {
+  if (!confirm("Delete all sessions, events, summaries and badges? Your blocklist and settings stay.")) return;
+  const res = await fetch(`${API}/data/delete_all`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: "delete" })
+  });
+  const d = await res.json();
+  toast(res.ok ? `Deleted ${d.rows_deleted} rows of history` : (d.error || "Delete failed"));
+  init();
+}
+
+// ── Extension pairing code ───────────────────────────────────────────────────
+
+async function loadPairingCode() {
+  try {
+    const d = await fetch(`${API}/pairing_code`).then(r => r.json());
+    if (d.code) document.getElementById("nav-pair").textContent = `pair code ${d.code}`;
+  } catch {}
+}
+
 // ── Init ──────────────────────────────────────────────────────────────────────
 
 async function init() {
@@ -643,7 +671,7 @@ async function init() {
     pollLive(), loadToday(), loadRecords(), loadScoreHistory(), loadWeekly(),
     loadHeatmap(), loadTimeline(), loadForecast(), loadDistractions(),
     loadBlocklist(), loadSessions(), loadSummaries(), loadAIStatus(), loadAchievements(),
-    loadPowerBlocking()
+    loadPowerBlocking(), loadPairingCode()
   ]);
   loadAdvice();
 }
@@ -655,5 +683,6 @@ setInterval(pollLive,    3000);
 setInterval(loadTimeline,10000);
 setInterval(loadAdvice,  60000);
 setInterval(checkNewBadges, 15000);
+setInterval(loadPairingCode, 30000);
 setInterval(()=>{ loadScoreHistory(parseInt(document.getElementById("history-range").value)); loadToday(); loadDistractions(); }, 30000);
 setInterval(()=>{ loadSessions(); loadSummaries(); loadBlocklist(); loadRecords(); loadForecast(); loadPowerBlocking(); }, 90000);

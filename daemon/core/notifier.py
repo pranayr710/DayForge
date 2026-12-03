@@ -51,15 +51,15 @@ class Notifier:
         try:
             if _PLYER_OK:
                 _plyer_notif.notify(
-                    title=f"⚡ IFDMS — {title}",
+                    title=f"⚡ DayForge — {title}",
                     message=message,
-                    app_name="IFDMS Focus Monitor",
+                    app_name="DayForge",
                     timeout=duration
                 )
                 return
             if self._toast:
                 self._toast.show_toast(
-                    f"⚡ IFDMS — {title}",
+                    f"⚡ DayForge — {title}",
                     message,
                     duration=duration,
                     threaded=False

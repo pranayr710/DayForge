@@ -320,3 +320,5 @@ body {
 ::-webkit-scrollbar-track { background:transparent; }
 ::-webkit-scrollbar-thumb { background:var(--border-hi); border-radius:3px; }
 ::-webkit-scrollbar-thumb:hover { background:var(--accent); }
+
+.privacy-note { font-size: 13px; color: #9aa3b2; line-height: 1.5; margin: 0 0 12px; }

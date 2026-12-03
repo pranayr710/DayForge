@@ -11,6 +11,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRect
 from PyQt6.QtGui import QColor, QPainter, QPen, QFont, QScreen
 
+from network.auth import load_or_create_token
+
 MODES = ["Balanced", "Deep", "Exam", "Pomodoro", "Light"]
 
 
@@ -304,7 +306,7 @@ class IFDMS_HUD(QWidget):
 
         # ── Title row ────────────────────────────────────────────────────────
         title_row = QHBoxLayout()
-        title_lbl = QLabel("⚡ IFDMS")
+        title_lbl = QLabel("⚡ DayForge")
         title_lbl.setStyleSheet("color:#4A90E2;font-weight:bold;font-size:12px;letter-spacing:2px;")
         min_btn = QPushButton("—")
         min_btn.setFixedSize(22, 16)
@@ -502,8 +504,12 @@ class IFDMS_HUD(QWidget):
         websocket.enableTrace(False)
         while True:
             try:
+                # The daemon closes any connection whose first message is not
+                # this hello with the token it stores in ~/.dayforge/token.
+                token = load_or_create_token()
                 ws = websocket.WebSocketApp(
                     "ws://127.0.0.1:8765",
+                    on_open=lambda ws: ws.send(json.dumps({"type": "hello", "token": token})),
                     on_message=on_message,
                     on_error=lambda ws, e: None,
                     on_close=lambda ws, c, m: None,

@@ -9,6 +9,7 @@ from core.monitor import OSMonitor
 from core.models import BrowserState
 from data.db_manager import DBManager
 from network.ws_server import IPCServer
+from network.auth import Pairing, load_or_create_token
 from core.classifier import IntentClassifier
 from core.scoring import FocusScorer
 from core.intervention import InterventionEngine
@@ -26,7 +27,9 @@ from dashboard.app import inject as dash_inject, run_in_thread as dash_run, upda
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "ifdms.db")
 
-ipc           = IPCServer(port=8765)
+token         = load_or_create_token()
+pairing       = Pairing()
+ipc           = IPCServer(port=8765, token=token, pairing=pairing)
 db            = DBManager(db_path=DB_PATH)
 classifier    = IntentClassifier()
 scorer        = FocusScorer()
@@ -40,6 +43,19 @@ proc_detector = ProcrastinationDetector()
 gatekeeper    = OSGatekeeper()
 hosts         = HostsBlocker()   # Cold-Turkey-style all-browser blocking (needs admin)
 
+# History older than this is deleted (0 keeps it forever). See docs/privacy.md.
+RETENTION_DAYS = int(os.environ.get("DAYFORGE_RETENTION_DAYS", "30"))
+RETENTION_EVERY_TICKS = 6 * 60 * 60 // 2   # every 6 hours at one tick per 2 s
+
+
+def apply_retention():
+    if RETENTION_DAYS > 0:
+        removed = db.purge_older_than(RETENTION_DAYS)
+        if removed:
+            print(f"  [Privacy] Deleted {removed} rows older than {RETENTION_DAYS} days")
+
+
+apply_retention()
 session_id       = db.create_session("Balanced")
 context_duration = 0.0
 last_label       = "NEUTRAL"
@@ -58,7 +74,7 @@ _streak_notified = set()
 _last_block_enforce = 0.0
 
 # Inject into Flask dashboard
-dash_inject(db, ai, session_mgr, achievements, gatekeeper, hosts)
+dash_inject(db, ai, session_mgr, achievements, gatekeeper, hosts, token=token, pairing=pairing)
 
 # Seed the WS server's pending-blocklist so the extension gets it on every
 # (re)connect — without this, a browser restart left the blocklist empty.
@@ -184,6 +200,8 @@ def handle_snapshot(snapshot):
     global context_duration, last_label, _tick_count, _burnout_info, _prev_tier
 
     _tick_count += 1
+    if _tick_count % RETENTION_EVERY_TICKS == 0:
+        apply_retention()
     browser = ipc.browser_state
     label   = classifier.classify(snapshot, browser)
 
@@ -395,7 +413,7 @@ def _update_daily_summary(score):
 
 if __name__ == "__main__":
     print("=" * 60)
-    print("  IFDMS - Context-Aware Focus Intelligence Platform v2.0")
+    print("  DayForge daemon")
     print("=" * 60)
 
     ipc.run_in_thread()
@@ -404,7 +422,9 @@ if __name__ == "__main__":
     dash_run(host="127.0.0.1", port=5000)
 
     print(f"  Dashboard  ->  http://127.0.0.1:5000")
-    print(f"  WebSocket  ->  ws://127.0.0.1:8765")
+    print(f"  WebSocket  ->  ws://127.0.0.1:8765  (token required)")
+    print(f"  Pair the browser extension with code {pairing.code}"
+          f"  (valid 10 min; the dashboard always shows the current one)")
     print(f"  AI Backend ->  {ai.status_report()}")
     print(f"  Badges     ->  {len(achievements._unlocked)} already unlocked")
     print(f"  Strict Mode->  {'available (admin)' if hosts.available else 'run as Administrator to block ALL browsers'}")
@@ -416,4 +436,4 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         hosts.clear()   # never leave stale entries in the hosts file
         db.close_session(session_id, scorer.score)
-        print("\nIFDMS shut down cleanly.")
+        print("\nDayForge daemon stopped.")

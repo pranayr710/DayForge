@@ -478,6 +478,49 @@ class DBManager:
                 })
             return result
 
+    # ── Retention and deletion ───────────────────────────────────────────────
+
+    # Tables that record what the user did, with the column that dates each row.
+    # Settings (blocklist, whitelist, blocked apps, schedules, config) are not history.
+    HISTORY_TABLES = {
+        "activity_events":    "timestamp",
+        "browser_events":     "timestamp",
+        "distraction_events": "timestamp",
+        "page_summaries":     "timestamp",
+        "timeline_events":    "timestamp",
+        "daily_summaries":    "date",
+        "learned_patterns":   "last_seen",
+        "sessions":           "start_time",
+        "badges":             "unlocked_at",
+    }
+
+    def purge_older_than(self, days: int) -> int:
+        """Delete history older than `days` days. Returns the number of rows removed."""
+        removed = 0
+        with self._conn() as conn:
+            for table, col in self.HISTORY_TABLES.items():
+                if table == "badges":
+                    continue   # achievements are kept until the user deletes everything
+                cur = conn.execute(
+                    f"DELETE FROM {table} WHERE {col} < DATETIME('now', ?)", (f"-{int(days)} days",))
+                removed += cur.rowcount
+            conn.commit()
+        return removed
+
+    def delete_all_history(self) -> int:
+        """'Delete all my data': every history table emptied. Settings are kept."""
+        removed = 0
+        with self._conn() as conn:
+            for table in self.HISTORY_TABLES:
+                removed += conn.execute(f"DELETE FROM {table}").rowcount
+            conn.commit()
+        # Deleted rows stay readable in free pages until the file is rewritten.
+        # In WAL mode VACUUM writes the new file into the log first, so the
+        # checkpoint afterwards is what actually replaces the old pages (and empties the log).
+        conn.execute("VACUUM")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return removed
+
     def get_recent_sessions(self, limit: int = 10) -> list:
         with self._conn() as conn:
             rows = conn.execute("""

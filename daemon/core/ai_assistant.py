@@ -1,7 +1,9 @@
 """
-IFDMS AI Assistant
+DayForge AI assistant
 Priority chain:
-  1. Anthropic Claude (claude-haiku-4-5-20251001) — if ANTHROPIC_API_KEY is set
+  1. A remote model (Anthropic API) — ONLY if DAYFORGE_REMOTE_AI=1 and
+     ANTHROPIC_API_KEY are both set. An API key alone is not consent: page text
+     and window titles leave the machine only when the user opts in explicitly.
   2. Local Gemma3 via Ollama (http://localhost:11434)  — if Ollama is running
   3. Extractive / rule-based fallback                  — always available
 
@@ -95,9 +97,12 @@ class AIAssistant:
         self._claude    = None
         self._backend   = "none"
 
-        # Try Claude first
+        # A remote model only with explicit opt-in (see module docstring)
         api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-        if _ANTHROPIC_AVAILABLE and api_key:
+        remote_opt_in = os.environ.get("DAYFORGE_REMOTE_AI", "") == "1"
+        if api_key and not remote_opt_in:
+            print("[AI] ANTHROPIC_API_KEY is set but DAYFORGE_REMOTE_AI is not 1: staying local")
+        if _ANTHROPIC_AVAILABLE and api_key and remote_opt_in:
             try:
                 self._claude  = _anthropic_lib.Anthropic(api_key=api_key)
                 self._backend = "claude"

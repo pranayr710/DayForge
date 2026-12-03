@@ -1,24 +1,17 @@
 """
-IPC WebSocket server — bridges backend daemon to Chrome extension and HUD.
+IPC WebSocket server — bridges the daemon to the Chrome extension and the HUD.
 
-Inbound message types (from extension / HUD):
-  browser_update     — tab URL, title, tab count, switch rate
-  tab_left           — time spent on previous tab
-  page_content       — extracted page text for AI summarisation
-  set_mode           — mode change from extension popup
-  exam_mode_toggle   — exam lock toggle from extension popup
-  user_action        — e.g. {"action": "dismiss_overlay"}
-  reclaim_complete   — extension closed N distracting tabs
-  extension_connected — handshake on connect
-
-Outbound message types (to extension / HUD):
-  state_update, trigger_intervention, nudge, badge_unlocked,
-  loop_detected, burnout_warning, pomodoro_phase, mode_changed,
-  sync_blocklist, set_exam_mode, reclaim_focus, request_page_content,
-  trigger_grayscale, page_summary
+Every connection must authenticate before anything else (see network/auth.py):
+  1. The HTTP upgrade is refused (403) if its Origin is a web page.
+  2. The first message must be {"type": "hello", "token": ...} or, for the
+     extension's one-time pairing, {"type": "pair", "code": "123456"}. Anything
+     else, a wrong token, or silence for 5 s closes the connection (4001).
+  3. After that, each message is validated against network/protocol.py.
+Message reference: docs/protocol.md.
 """
 
 import asyncio
+import http
 import json
 import logging
 import threading
@@ -26,17 +19,27 @@ import time
 
 from websockets.server import serve
 from core.models import BrowserState
+from network import auth, protocol
+
+HANDSHAKE_TIMEOUT_SEC = 5
+CLOSE_AUTH_FAILED = 4001
 
 logging.basicConfig(level=logging.WARNING)
-log = logging.getLogger("ifdms.ws")
+log = logging.getLogger("dayforge.ws")
 
 
 class IPCServer:
-    def __init__(self, host: str = "127.0.0.1", port: int = 8765):
+    def __init__(self, host: str = "127.0.0.1", port: int = 8765, token: str | None = None,
+                 pairing: "auth.Pairing | None" = None,
+                 extension_ids: frozenset[str] | None = None):
         self.host    = host
         self.port    = port
         self.clients: set = set()
         self.loop:   asyncio.AbstractEventLoop | None = None
+        self.token   = token or auth.load_or_create_token()
+        self.pairing = pairing or auth.Pairing()
+        self.extension_ids = (auth.configured_extension_ids()
+                              if extension_ids is None else extension_ids)
 
         # Live browser state — written from async thread, read from main loop
         self.browser_state = BrowserState()
@@ -63,13 +66,43 @@ class IPCServer:
 
     # ── WebSocket connection handler ──────────────────────────────────────────
 
+    async def check_origin(self, path, request_headers):
+        """Runs before the upgrade: a web page's Origin gets HTTP 403 and no socket."""
+        origin = request_headers.get("Origin")
+        if not auth.origin_allowed(origin, self.extension_ids):
+            log.warning(f"[ws] refused connection from origin {origin!r}")
+            return http.HTTPStatus.FORBIDDEN, [], b"origin not allowed\n"
+        return None
+
+    async def _authenticate(self, websocket) -> bool:
+        try:
+            hello = json.loads(await asyncio.wait_for(websocket.recv(), HANDSHAKE_TIMEOUT_SEC))
+        except Exception:
+            return False
+        if not isinstance(hello, dict):
+            return False
+        if hello.get("type") == "hello" and auth.token_matches(hello.get("token"), self.token):
+            await websocket.send(json.dumps({"type": "welcome", "payload": {}}))
+            return True
+        if hello.get("type") == "pair" and self.pairing.redeem(hello.get("code")):
+            log.warning("[ws] a client paired with the pairing code")
+            await websocket.send(json.dumps({"type": "paired", "payload": {"token": self.token}}))
+            return True
+        return False
+
     async def handle_client(self, websocket):
+        if not await self._authenticate(websocket):
+            await websocket.close(code=CLOSE_AUTH_FAILED, reason="authentication required")
+            return
         self.clients.add(websocket)
         try:
             async for raw in websocket:
                 try:
-                    msg = json.loads(raw)
-                    await self._dispatch(msg)
+                    checked = protocol.validate(json.loads(raw))
+                    if checked is None:
+                        log.debug("[ws] dropped a malformed or unknown message")
+                        continue
+                    await self._dispatch({"type": checked[0], "payload": checked[1]})
                 except json.JSONDecodeError:
                     pass
                 except Exception as e:
@@ -139,19 +172,13 @@ class IPCServer:
             await self._broadcast_async({"type": "reclaim_focus", "payload": {}})
 
         elif t == "extension_connected":
-            log.warning(f"[IFDMS] Chrome extension connected (v{p.get('version','?')})")
+            log.warning(f"[ws] extension connected (v{p.get('version','?')})")
             # Push current blocklist immediately so extension is in sync
             if self._pending_blocklist:
                 await self._broadcast_async({
                     "type": "sync_blocklist",
                     "payload": {"domains": self._pending_blocklist}
                 })
-
-        elif t == "scroll_depth":
-            pass   # Future: store scroll depth patterns
-
-        elif t == "video_playing":
-            pass   # Future: detect YouTube binge from content script
 
     # ── Broadcast ─────────────────────────────────────────────────────────────
 
@@ -182,9 +209,15 @@ class IPCServer:
 
     async def _start(self):
         self.loop = asyncio.get_running_loop()
-        log.warning(f"[IFDMS] WebSocket IPC on ws://{self.host}:{self.port}")
-        async with serve(self.handle_client, self.host, self.port):
+        log.warning(f"[ws] listening on ws://{self.host}:{self.port}")
+        async with self.serve():
             await asyncio.Future()   # run forever
+
+    def serve(self, port: int | None = None):
+        """The listening server, with the origin check and message size limit (tests use port 0)."""
+        return serve(self.handle_client, self.host, self.port if port is None else port,
+                     process_request=self.check_origin,
+                     max_size=protocol.MAX_MESSAGE_BYTES)
 
     def run_in_thread(self):
         t = threading.Thread(target=lambda: asyncio.run(self._start()),

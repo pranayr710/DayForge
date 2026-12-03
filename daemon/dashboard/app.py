@@ -1,6 +1,12 @@
 """
-IFDMS Analytics Dashboard — Flask REST API + served HTML.
+DayForge daemon dashboard — Flask REST API + served HTML.
 Runs on http://127.0.0.1:5000 in a background thread.
+
+No CORS: only the dashboard page itself (same origin) and the paired extension
+call this API. Every /api/ request needs the X-DayForge-Token header, and every
+request must name the loopback address in its Host header, so a web page can
+neither call the API cross-site nor reach it by rebinding its own domain to
+127.0.0.1. See network/auth.py.
 """
 
 import os
@@ -12,10 +18,13 @@ import threading
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from flask import Flask, jsonify, request, render_template, abort
-from flask_cors import CORS
+
+from network import auth
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
-CORS(app)
+
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+TOKEN_HEADER = "X-DayForge-Token"
 
 _db           = None   # DBManager instance injected by main.py
 _ai           = None   # AIAssistant instance
@@ -23,6 +32,8 @@ _session_mgr  = None   # SessionManager
 _achievements = None   # AchievementEngine (live instance from main.py)
 _gatekeeper   = None   # OSGatekeeper — for OS-level reclaim without extension
 _hosts        = None   # HostsBlocker — strict-mode all-browser blocking
+_token        = None   # shared secret, same as the WebSocket's
+_pairing      = None   # auth.Pairing — its current code is shown on the dashboard
 _live_state   = {      # Written by main loop
     "score": 500,
     "label": "NEUTRAL",
@@ -35,8 +46,10 @@ _live_state   = {      # Written by main loop
 
 
 def inject(db, ai_assistant=None, session_manager=None, achievement_engine=None,
-           gatekeeper=None, hosts_blocker=None):
-    global _db, _ai, _session_mgr, _achievements, _gatekeeper, _hosts
+           gatekeeper=None, hosts_blocker=None, token=None, pairing=None):
+    global _db, _ai, _session_mgr, _achievements, _gatekeeper, _hosts, _token, _pairing
+    _token        = token or auth.load_or_create_token()
+    _pairing      = pairing
     _db           = db
     _ai           = ai_assistant
     _session_mgr  = session_manager
@@ -55,9 +68,38 @@ def update_live_state(state: dict):
 
 # ── Pages ─────────────────────────────────────────────────────────────────────
 
+@app.before_request
+def _require_local_and_token():
+    host = request.host.rsplit(":", 1)[0] if not request.host.startswith("[") \
+        else request.host.split("]")[0] + "]"
+    if host not in LOOPBACK_HOSTS:
+        abort(403)   # DNS rebinding: a web page's own domain pointed at 127.0.0.1
+    if request.path.startswith("/api/"):
+        if _token is None or not auth.token_matches(request.headers.get(TOKEN_HEADER), _token):
+            return jsonify({"error": "missing or wrong " + TOKEN_HEADER}), 401
+
+
+@app.after_request
+def _no_framing(resp):
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
 @app.route("/")
 def index():
-    return render_template("index.html")
+    # The page carries the token for its own API calls. Another site cannot read
+    # it: there is no CORS, and a rebinding attempt fails the Host check above.
+    return render_template("index.html", token=_token)
+
+
+@app.route("/api/pairing_code")
+def api_pairing_code():
+    """The code to type into the extension popup. Single use; expires after 10 minutes."""
+    if not _pairing:
+        return jsonify({"error": "pairing not available"}), 503
+    return jsonify({"code": _pairing.code, "expires_in_sec": auth.PAIRING_TTL_SEC})
 
 
 # ── Live state ────────────────────────────────────────────────────────────────
@@ -367,6 +409,20 @@ def api_forecast():
         entry = by_hour.get(h, {"hour": h, "focus_ratio": 0, "samples": 0})
         result.append(entry)
     return jsonify(result)
+
+
+# ── Privacy: delete everything ───────────────────────────────────────────────
+
+@app.route("/api/data/delete_all", methods=["POST"])
+def api_delete_all():
+    """Empty every history table (sessions, events, summaries, timeline, patterns,
+    badges). Blocklist, schedules and settings stay. Needs {"confirm": "delete"}."""
+    if not _db:
+        return jsonify({"error": "DB not ready"}), 503
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm") != "delete":
+        return jsonify({"error": 'send {"confirm": "delete"} to delete all history'}), 400
+    return jsonify({"ok": True, "rows_deleted": _db.delete_all_history()})
 
 
 # ── Personal records ──────────────────────────────────────────────────────────
