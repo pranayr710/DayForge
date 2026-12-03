@@ -163,3 +163,15 @@ AGENTS.md
 SKILLS.md
 .vscode/
 
+
+# Python daemon
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local data: the daemon's database and pairing token never leave the machine
+*.db
+*.db-shm
+*.db-wal

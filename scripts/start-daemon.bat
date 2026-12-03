@@ -1,14 +1,14 @@
 @echo off
-title IFDMS — Focus Intelligence Platform
+title DayForge daemon
 color 0A
 
 echo.
 echo  =====================================================
-echo   IFDMS — Context-Aware Focus Intelligence Platform
+echo   DayForge daemon
 echo  =====================================================
 echo.
 
-cd /d "%~dp0backend"
+cd /d "%~dp0..\daemon"
 
 if exist "venv\Scripts\activate.bat" (
     call venv\Scripts\activate.bat
@@ -18,7 +18,7 @@ if exist "venv\Scripts\activate.bat" (
 )
 
 echo  [1] Starting backend daemon + dashboard on http://127.0.0.1:5000
-start "IFDMS Daemon" cmd /k "python main.py"
+start "DayForge daemon" cmd /k "python main.py"
 
 :: Delay for 3 seconds using ping as a fallback for timeout
 ping 127.0.0.1 -n 4 >nul
@@ -27,5 +27,5 @@ echo  [2] Starting PyQt6 HUD overlay...
 python ui_app.py
 
 echo.
-echo  IFDMS shutdown complete.
+echo  DayForge daemon stopped.
 pause
