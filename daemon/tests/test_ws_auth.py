@@ -6,6 +6,7 @@ real extension would, against a real server on a free port.
 
 import asyncio
 import json
+import os
 
 import pytest
 import websockets
@@ -156,8 +157,9 @@ def test_the_token_file_is_created_owner_only_and_reused(dayforge_home):
     t1 = auth.load_or_create_token()
     t2 = auth.load_or_create_token()
     assert t1 == t2 and len(t1) == 64
-    mode = (dayforge_home / "token").stat().st_mode & 0o777
-    assert mode == 0o600
+    if os.name == "posix":  # Windows has no POSIX mode bits; the profile folder's ACL applies
+        mode = (dayforge_home / "token").stat().st_mode & 0o777
+        assert mode == 0o600
 
 
 @pytest.mark.parametrize("origin,ok", [
